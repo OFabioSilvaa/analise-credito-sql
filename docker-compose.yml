@@ -1,0 +1,16 @@
+# Sobe um PostgreSQL 16 local com um comando:  docker compose up -d
+# Conexão: localhost:5432, usuário postgres, senha postgres, banco credito
+services:
+  postgres:
+    image: postgres:16
+    container_name: credito-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: credito
+    ports:
+      - "5432:5432"
+    volumes:
+      - credito-dados:/var/lib/postgresql/data
+volumes:
+  credito-dados:
