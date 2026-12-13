@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Risco de crédito em SQL · Fábio Silva</title>
+<meta name="description" content="Análise de inadimplência de 682 empréstimos de um banco real, com modelo relacional e consultas em PostgreSQL.">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="data.js"></script>
+<style>
+  :root { --page:#f6f6f4; --surface:#fff; --ink:#191919; --ink-2:#5f5f5f; --line:#e3e3e0; --s1:#257de0; --muted:#b9b9b4; --bad:#dc3c3d;
+          --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--page); color:var(--ink); font:15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Arial, sans-serif; }
+  .wrap { max-width:1080px; margin:0 auto; padding:40px 20px 80px; }
+  .tag { font-family:var(--mono); font-size:12px; color:var(--ink-2); letter-spacing:.04em; }
+  h1 { font-size:32px; line-height:1.2; margin:8px 0 10px; }
+  .lead { font-size:17px; color:var(--ink-2); max-width:780px; margin:0; }
+  .links { margin-top:16px; display:flex; gap:10px; flex-wrap:wrap; }
+  .links a { font-size:13px; text-decoration:none; color:var(--ink); border:1px solid var(--line); background:var(--surface); padding:6px 12px; border-radius:6px; }
+  .links a:hover { border-color:var(--s1); color:var(--s1); }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin:28px 0 8px; }
+  .kpi { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .kpi .v { font-size:22px; font-weight:650; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .kpi .l { font-size:12.5px; color:var(--ink-2); }
+  section { margin-top:44px; }
+  .num { font-family:var(--mono); font-size:12px; color:var(--s1); }
+  h2 { font-size:21px; margin:4px 0 6px; }
+  .finding { color:var(--ink-2); margin:0 0 14px; max-width:800px; }
+  .card { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:18px; }
+  .chart { position:relative; height:300px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:820px){ .grid2{ grid-template-columns:1fr; } h1{ font-size:26px; } }
+  details { margin-top:12px; }
+  summary { cursor:pointer; font-size:13px; color:var(--s1); font-family:var(--mono); }
+  pre { background:#0f1b33; color:#dfe6f3; font:12.5px/1.5 var(--mono); padding:14px 16px; border-radius:10px; overflow-x:auto; white-space:pre; margin:10px 0 0; }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; font-variant-numeric:tabular-nums; }
+  th, td { padding:8px 10px; border-bottom:1px solid var(--line); text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--ink-2); font-weight:600; }
+  .big { font-size:40px; font-weight:700; letter-spacing:-.02em; }
+  .pol { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:14px; }
+  @media (max-width:820px){ .pol{ grid-template-columns:1fr; } }
+  .pol > div { border-left:3px solid var(--s1); padding:4px 12px; }
+  .pol .l { font-size:13px; color:var(--ink-2); }
+  .steps { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
+  @media (max-width:820px){ .steps{ grid-template-columns:1fr 1fr; } }
+  .step { background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .step b { display:block; margin-bottom:4px; } .step span { font-size:13px; color:var(--ink-2); }
+  footer { margin-top:56px; font-size:12.5px; color:var(--ink-2); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="tag">PROJETO DE ANÁLISE DE DADOS · POSTGRESQL · MODELO RELACIONAL</div>
+  <h1>O que avisa que um empréstimo vai dar errado: 682 contratos de um banco real em SQL</h1>
+  <p class="lead">Base pública de um banco tcheco (1993 a 1998) com 8 tabelas e 1 milhão de transações, montada num
+    PostgreSQL com chaves e regras de integridade. Cada gráfico abaixo vem de uma consulta SQL, que você pode abrir e ler.</p>
+  <div class="links">
+    <a href="https://github.com/OFabioSilvaa/analise-credito-sql">Código no GitHub</a>
+    <a href="https://github.com/OFabioSilvaa/analise-credito-sql/blob/main/docs/decisoes.md">Decisões do projeto</a>
+    <a href="https://fabio-silva-portfolio.vercel.app">Portfólio</a>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <section>
+    <div class="num">01 · A RESPOSTA</div>
+    <h2>Duas regras simples evitariam 68% dos calotes, recusando 32% dos pedidos</h2>
+    <p class="finding">Simulação: reprovar quem teve saldo mínimo abaixo de 10 mil nos 90 dias antes do pedido ou cuja parcela
+      passa de 20% das entradas mensais da conta. Toda decisão de crédito troca volume por risco; a tabela mostra os dois lados.</p>
+    <div class="card">
+      <div class="pol" id="pol"></div>
+      <table id="t-pol"></table>
+      <details><summary>ver a consulta SQL</summary><pre id="sql-09"></pre></details>
+    </div>
+  </section>
+
+  <section>
+    <div class="num">02</div>
+    <h2>O saldo da conta antes do pedido é o sinal mais forte</h2>
+    <p class="finding" id="f-saldo"></p>
+    <div class="grid2">
+      <div class="card"><div class="chart"><canvas id="c-saldo"></canvas></div>
+        <details><summary>ver a consulta SQL</summary><pre id="sql-03"></pre></details></div>
+      <div class="card"><div class="chart"><canvas id="c-comp"></canvas></div>
+        <details><summary>ver a consulta SQL</summary><pre id="sql-04"></pre></details></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="num">03</div>
+    <h2>Safra nova parece boa porque ainda não teve tempo de atrasar</h2>
+    <p class="finding" id="f-safra"></p>
+    <div class="card"><div class="chart"><canvas id="c-safra"></canvas></div>
+      <details><summary>ver a consulta SQL</summary><pre id="sql-02"></pre></details></div>
+  </section>
+
+  <section>
+    <div class="num">04</div>
+    <h2>Região, idade e sexo quase não separam bons e maus pagadores</h2>
+    <p class="finding" id="f-perfil"></p>
+    <div class="grid2">
+      <div class="card"><div class="chart"><canvas id="c-regiao"></canvas></div>
+        <details><summary>ver a consulta SQL</summary><pre id="sql-05"></pre></details></div>
+      <div class="card"><div class="chart"><canvas id="c-idade"></canvas></div>
+        <details><summary>ver a consulta SQL</summary><pre id="sql-06"></pre></details></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="num">05 · CUIDADO COM O DADO</div>
+    <h2>"Quem tem cartão não atrasa" era vazamento de dados</h2>
+    <p class="finding" id="f-cartao"></p>
+    <div class="card"><table id="t-cartao"></table>
+      <details><summary>ver a consulta SQL</summary><pre id="sql-07"></pre></details></div>
+  </section>
+
+  <section>
+    <div class="num">06</div>
+    <h2>Movimento mensal das contas</h2>
+    <p class="finding">Entradas por mês com média móvel de 3 meses, calculada no SQL com função de janela. Os picos de dezembro se repetem todo ano.</p>
+    <div class="card"><div class="chart"><canvas id="c-mov"></canvas></div>
+      <details><summary>ver a consulta SQL</summary><pre id="sql-08"></pre></details></div>
+  </section>
+
+  <section>
+    <div class="num">07</div>
+    <h2>Como foi feito</h2>
+    <div class="steps">
+      <div class="step"><b>1. raw</b><span>8 CSVs carregados com COPY, tudo como texto, para a carga nunca quebrar.</span></div>
+      <div class="step"><b>2. credito</b><span>Modelo relacional com chaves primárias e estrangeiras, tipos certos e códigos traduzidos.</span></div>
+      <div class="step"><b>3. analytics</b><span>View com um empréstimo por linha e o comportamento da conta nos 90 dias antes.</span></div>
+      <div class="step"><b>4. análises</b><span>9 consultas comentadas: pergunta, por que foi feita assim e o que mostrou.</span></div>
+    </div>
+  </section>
+
+  <footer>Fábio Silva · Belo Horizonte · Dados: PKDD'99 Financial Dataset (Berka), banco tcheco, 1993–1998. Valores em coroas tchecas (Kč).</footer>
+</div>
+<script>
+const D = window.CREDITO;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = { s1: css('--s1'), muted: css('--muted'), bad: css('--bad'), line: css('--line'), ink2: css('--ink-2') };
+const fmt = (v, d = 0) => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: d, minimumFractionDigits: d });
+const kc = v => fmt(v) + ' Kč';
+const pct = (v, d = 1) => fmt(v, d) + '%';
+const R = k => D[k].linhas;
+Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+Chart.defaults.color = C.ink2; Chart.defaults.maintainAspectRatio = false;
+const grid = { color: C.line, drawTicks: false };
+for (const k of Object.keys(D)) { const el = document.getElementById('sql-' + k.slice(0, 2)); if (el) el.textContent = D[k].sql; }
+
+// KPIs
+const pan = R('01_panorama_carteira');
+const total = pan.reduce((s, r) => s + r.emprestimos, 0);
+const inad = pan.filter(r => r.inadimplente).reduce((s, r) => s + r.emprestimos, 0);
+const valor = pan.reduce((s, r) => s + r.valor_total, 0);
+const pol = R('09_politica_simulada');
+const ap = pol.find(r => r.decisao === 'aprovaria'), rp = pol.find(r => r.decisao === 'reprovaria');
+document.getElementById('kpis').innerHTML = [
+  [fmt(total), 'empréstimos analisados'], [fmt(valor / 1e6, 1) + ' mi Kč', 'valor da carteira'],
+  [pct(100 * inad / total), 'taxa de inadimplência'], ['1 milhão', 'transações no modelo'],
+  [pct(ap.taxa_inadimplencia), 'inadimplência com a política simulada'],
+].map(([v, l]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('');
+
+// política
+document.getElementById('pol').innerHTML = [
+  [pct(rp.pct_dos_inadimplentes, 0), 'dos inadimplentes seriam recusados'],
+  [pct(rp.pct_carteira, 0), 'dos pedidos seriam recusados'],
+  [pct(100 * inad / total) + ' → ' + pct(ap.taxa_inadimplencia), 'inadimplência da carteira aprovada'],
+].map(([v, l]) => `<div><div class="big">${v}</div><div class="l">${l}</div></div>`).join('');
+document.getElementById('t-pol').innerHTML = '<tr><th>Decisão</th><th>Empréstimos</th><th>% da carteira</th><th>Inadimplentes</th><th>% dos inadimplentes</th><th>Taxa de inadimplência</th></tr>' +
+  pol.map(r => `<tr><td>${r.decisao}</td><td>${fmt(r.emprestimos)}</td><td>${pct(r.pct_carteira)}</td><td>${fmt(r.inadimplentes)}</td><td>${pct(r.pct_dos_inadimplentes)}</td><td>${pct(r.taxa_inadimplencia)}</td></tr>`).join('');
+
+const bar = (id, labels, data, title, colors, yMax) => new Chart(id, { type: 'bar',
+  data: { labels, datasets: [{ data, backgroundColor: colors, borderRadius: 4, maxBarThickness: 70 }] },
+  options: { plugins: { legend: { display: false }, title: { display: true, text: title, align: 'start' },
+    tooltip: { callbacks: { label: c => 'inadimplência: ' + pct(c.raw) } } },
+    scales: { y: { grid, min: 0, max: yMax, ticks: { callback: v => v + '%' } }, x: { grid: { display: false } } } } });
+
+// saldo e comprometimento
+const sal = R('03_saldo_minimo_antes');
+document.getElementById('f-saldo').textContent =
+  `No quarto de empréstimos com o menor saldo mínimo nos 90 dias antes do pedido, ${pct(sal[0].taxa_inadimplencia, 0)} deram calote. Nos outros três quartos, entre ${pct(Math.min(...sal.slice(1).map(r => r.taxa_inadimplencia)), 0)} e ${pct(Math.max(...sal.slice(1).map(r => r.taxa_inadimplencia)), 0)}. Todos os 15 empréstimos de contas que ficaram negativas nesse período viraram inadimplência. Parcela acima de 21% das entradas mensais quase triplica o risco.`;
+bar('c-saldo', sal.map(r => `${fmt(r.saldo_min_de / 1000)} a ${fmt(r.saldo_min_ate / 1000)} mil`), sal.map(r => r.taxa_inadimplencia),
+  'Inadimplência por saldo mínimo nos 90 dias antes', sal.map((r, i) => i === 0 ? C.bad : C.muted), 35);
+const comp = R('04_comprometimento_renda');
+bar('c-comp', comp.map((r, i) => i === 3 ? `${r.comprometimento_de_pct}% ou mais` : `${r.comprometimento_de_pct}% a ${r.comprometimento_ate_pct}%`), comp.map(r => r.taxa_inadimplencia),
+  'Inadimplência por parcela ÷ entradas mensais', comp.map((r, i) => i === 3 ? C.bad : C.muted), 35);
+
+// safra
+const saf = R('02_inadimplencia_por_safra');
+document.getElementById('f-safra').textContent =
+  `De 1994 a 1997 a taxa fica entre 13% e 14%. A safra de 1998 mostra ${pct(saf.at(-1).taxa_inadimplencia)}, mas com só ${saf.at(-1).meses_de_maturacao_medio} meses de vida em média. Comparar safras de idades diferentes é um erro comum: o certo é olhar a inadimplência no mesmo mês de vida (curva de safra).`;
+new Chart('c-safra', { type: 'bar',
+  data: { labels: saf.map(r => r.safra), datasets: [{ data: saf.map(r => r.taxa_inadimplencia), backgroundColor: saf.map(r => r.safra === 1998 ? C.muted : C.s1), borderRadius: 4, maxBarThickness: 70 }] },
+  options: { plugins: { legend: { display: false }, title: { display: true, text: 'Inadimplência por ano de concessão (cinza = safra ainda imatura)', align: 'start' },
+    tooltip: { callbacks: { label: c => [`inadimplência: ${pct(c.raw)}`, `${saf[c.dataIndex].concedidos} concedidos`, `${saf[c.dataIndex].meses_de_maturacao_medio} meses de maturação`] } } },
+    scales: { y: { grid, min: 0, ticks: { callback: v => v + '%' } }, x: { grid: { display: false } } } } });
+
+// perfil
+const reg = R('05_regiao_desemprego'), per = R('06_perfil_cliente').filter(r => r.corte === 'idade');
+document.getElementById('f-perfil').textContent =
+  `A correlação entre desemprego do distrito e inadimplência é ${fmt(reg[0].correlacao_geral, 3).replace('-', '−')}, praticamente zero: a região com mais desemprego (north Bohemia) tem a menor taxa. Idade e sexo variam poucos pontos. O que separa risco é o comportamento da conta, não o perfil.`;
+new Chart('c-regiao', { type: 'bar',
+  data: { labels: reg.map(r => r.regiao), datasets: [{ data: reg.map(r => r.taxa_inadimplencia), backgroundColor: C.muted, borderRadius: 3 }] },
+  options: { indexAxis: 'y', plugins: { legend: { display: false }, title: { display: true, text: 'Inadimplência por região', align: 'start' },
+    tooltip: { callbacks: { label: c => [`inadimplência: ${pct(c.raw)}`, `desemprego médio: ${pct(reg[c.dataIndex].desemprego_medio, 2)}`] } } },
+    scales: { x: { grid, min: 0, max: 35, ticks: { callback: v => v + '%' } }, y: { grid: { display: false } } } } });
+bar('c-idade', per.map(r => r.grupo.slice(3)), per.map(r => r.taxa_inadimplencia), 'Inadimplência por idade na concessão', C.muted, 35);
+
+// cartão
+const car = R('07_cartao_antes_emprestimo');
+document.getElementById('f-cartao').textContent =
+  'Contando cartões emitidos a qualquer momento, quem tem cartão parece atrasar 5 vezes menos. Só que muitos cartões foram emitidos depois do empréstimo, quando o banco já sabia que o cliente pagava em dia. Usando só cartões anteriores à concessão, sobram 36 casos: pouco para concluir. É o tipo de erro que faz um modelo parecer ótimo no teste e falhar na vida real.';
+document.getElementById('t-cartao').innerHTML = '<tr><th>Versão da análise</th><th>Tem cartão</th><th>Empréstimos</th><th>Taxa de inadimplência</th></tr>' +
+  car.map(r => `<tr><td>${r.versao}</td><td>${r.tem_cartao ? 'sim' : 'não'}</td><td>${fmt(r.emprestimos)}</td><td>${pct(r.taxa_inadimplencia)}</td></tr>`).join('');
+
+// movimento
+const mov = R('08_movimento_mensal');
+new Chart('c-mov', { type: 'line',
+  data: { labels: mov.map(r => r.mes.slice(0, 7)), datasets: [
+    { label: 'Entradas no mês', data: mov.map(r => r.entradas), borderColor: C.muted, borderWidth: 1.5, pointRadius: 0 },
+    { label: 'Média móvel 3 meses', data: mov.map(r => r.media_movel_3m), borderColor: C.s1, borderWidth: 2, pointRadius: 0 } ] },
+  options: { interaction: { mode: 'index', intersect: false }, plugins: { legend: { position: 'bottom' },
+    tooltip: { callbacks: { label: c => `${c.dataset.label}: ${fmt(c.raw / 1e6, 1)} mi Kč` } } },
+    scales: { y: { grid, ticks: { callback: v => fmt(v / 1e6) + ' mi' } }, x: { grid: { display: false }, ticks: { maxTicksLimit: 12 } } } } });
+</script>
+</body>
+</html>
